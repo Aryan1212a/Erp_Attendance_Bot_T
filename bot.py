@@ -5,6 +5,7 @@ from threading import Thread
 from datetime import datetime
 from dotenv import load_dotenv
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.error import BadRequest
 from telegram.ext import (
     ApplicationBuilder, CommandHandler, CallbackQueryHandler,
     ContextTypes, MessageHandler, filters, ConversationHandler
@@ -15,6 +16,8 @@ from bs4 import BeautifulSoup
 
 # ---------- Logging ----------
 logging.basicConfig(level=logging.INFO)
+# httpx logs request URLs at INFO; Telegram Bot API URLs contain the bot token.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 # ---------- Load env ----------
 load_dotenv()
@@ -184,8 +187,14 @@ async def menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
+    try:
+        # Acknowledge immediately; database and ERP calls below are synchronous.
+        await query.answer()
+    except BadRequest as exc:
+        if "Query is too old" not in str(exc) and "query id is invalid" not in str(exc):
+            raise
+        logging.info("Ignoring expired Telegram callback query")
     update_last_active(query.from_user.id)
-    await query.answer()
     user = get_user(query.from_user.id)
     if not user:
         return await query.edit_message_text("❌ Not registered. Use /start to register.")
